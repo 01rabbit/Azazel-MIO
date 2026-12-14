@@ -2704,3 +2704,39 @@ def test_fabric_global_ip_keeps_public_ipv6(literal):
     import ipaddress
     from azazel_mio.assistant import _fabric_global_ip
     assert _fabric_global_ip(ipaddress.IPv6Address(literal)) is True
+
+
+def test_only_monotonic_evidence_growth_preserves_inflight_cycle():
+    from dataclasses import replace
+    from azazel_mio.lifecycle import ReasoningCoordinator, material_frame_digest
+
+    coord = ReasoningCoordinator()
+    first = frame()
+    old = coord.begin(first)
+    growing = replace(first, evidence_refs=first.evidence_refs + ("ev:ssh:2",))
+    duplicate = coord.begin(growing)
+    assert duplicate.deduplicated and duplicate.cycle_id == old.cycle_id
+    assert duplicate.material_digest == material_frame_digest(first)
+    assert duplicate.material_digest != material_frame_digest(growing)
+    assert coord.begin(growing).deduplicated
+    # Withdrawal of even the newly added reference remains material.
+    new = coord.begin(first)
+    assert not new.deduplicated and coord.stale_check(old)()
+    changed = replace(growing, contradictions=("CONFLICTING_OBSERVATION",))
+    assert not coord.begin(changed).deduplicated
+    assert coord.stale_check(new)()
+
+
+def test_first_evidence_and_post_restart_evidence_open_fresh_cycles():
+    from dataclasses import replace
+    from azazel_mio.lifecycle import ReasoningCoordinator
+
+    coord = ReasoningCoordinator()
+    first = frame()
+    empty = coord.begin(replace(first, evidence_refs=()))
+    evidence = coord.begin(first)
+    assert not evidence.deduplicated and coord.stale_check(empty)()
+    restarted = ReasoningCoordinator.restore(coord.snapshot())
+    grown = replace(first, evidence_refs=first.evidence_refs + ("ev:ssh:2",))
+    assert not restarted.begin(grown).deduplicated
+    assert restarted.stale_check(evidence)()

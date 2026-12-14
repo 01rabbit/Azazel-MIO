@@ -102,3 +102,11 @@ authorization. It maps the local
 `objective_id` to Fabric's typed `observation_objective:` ref only after the
 Fabric v0.2 proposal is accepted. Until then MIO→Edge/Deception is not
 connected, and this object does not authorize, activate, or request anything.
+
+When a newer frame for the same trace only adds evidence references to an
+already nonempty set, the coordinator lets the in-flight cycle finish. It
+retains the original ticket, material digest and evidence scope. The next
+cycle can use the expanded set. Removing or replacing a reference, receiving
+the first evidence, or changing contradictions or other material frame fields
+opens a new cycle immediately. Restart abandons the old cycle. This rule
+applies only to in-flight coalescing and leaves full-frame digests intact.
