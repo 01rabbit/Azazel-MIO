@@ -9,7 +9,7 @@ results are discarded from the current view but retained in the audit log.
 from __future__ import annotations
 
 from collections import OrderedDict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import hashlib
 import json
 import threading
@@ -266,6 +266,9 @@ class _Cycle:
     # Discarded results offered for this cycle. Only the first one writes an
     # audit row, so replaying a real ticket cannot flood the trace's audit.
     discards: int = 0
+    # Volatile membership only. A restored in-flight cycle cannot be resumed.
+    original_refs: tuple[str, ...] = ()
+    latest_refs: frozenset[str] = frozenset()
 
 
 COORDINATOR_SNAPSHOT_SCHEMA = "mio.reasoning_coordinator.v1"
@@ -403,7 +406,17 @@ class ReasoningCoordinator:
         with self._lock:
             latest_id = self._latest.get(trace_id)
             latest = self._cycles.get(latest_id) if latest_id else None
-            if latest is not None and latest.status is CycleStatus.IN_FLIGHT and latest.ticket.material_digest == digest:
+            refs = frozenset(frame.evidence_refs)
+            reuse = False
+            if latest is not None and latest.status is CycleStatus.IN_FLIGHT and latest.latest_refs <= refs:
+                reuse = latest.ticket.material_digest == digest
+                if not reuse and latest.original_refs and len(refs) == len(frame.evidence_refs):
+                    # Compare all other material to the original cycle without
+                    # expanding what that cycle's model can cite.
+                    original_membership = replace(frame, evidence_refs=latest.original_refs)
+                    reuse = material_frame_digest(original_membership) == latest.ticket.material_digest
+            if reuse:
+                latest.latest_refs = refs
                 self._log("frame_not_material", latest, new_frame_id=frame.frame_id)
                 t = latest.ticket
                 return CycleTicket(t.trace_id, t.cycle_id, t.epoch, t.frame_id, t.material_digest, deduplicated=True)
@@ -414,7 +427,7 @@ class ReasoningCoordinator:
             n = self._next_cycle
             self._next_cycle += 1
             ticket = CycleTicket(trace_id, f"{trace_id}:e{self.epoch}:c{n}", self.epoch, frame.frame_id, digest)
-            cycle = _Cycle(ticket, CycleStatus.IN_FLIGHT)
+            cycle = _Cycle(ticket, CycleStatus.IN_FLIGHT, original_refs=tuple(frame.evidence_refs), latest_refs=refs)
             if latest is not None and latest.status is CycleStatus.IN_FLIGHT:
                 latest.status = CycleStatus.SUPERSEDED
                 self._log("cycle_superseded", latest, superseded_by=ticket.cycle_id)
